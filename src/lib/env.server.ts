@@ -20,7 +20,7 @@ export function getServerEnv() {
   if (!parsed.success) {
     throw new AppError(
       500,
-      "Server-side Supabase secret key is not configured. Set SUPABASE_SERVICE_ROLE_KEY in .env.local.",
+      "Server-side Supabase secret key is not configured. Set SUPABASE_SERVICE_ROLE_KEY in .env.local or your hosting environment variables.",
       "CONFIG_ERROR"
     );
   }

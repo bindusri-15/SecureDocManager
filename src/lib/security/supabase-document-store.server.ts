@@ -60,10 +60,13 @@ export class SupabaseDocumentStore implements DocumentStore {
     return (data as UserProfile | null) ?? null;
   }
 
-  async hasActiveShare(documentId: string, userId: string): Promise<boolean> {
+  async getShare(
+    documentId: string,
+    userId: string
+  ): Promise<DocumentShareRecord | null> {
     const { data, error } = await this.admin
       .from("document_shares")
-      .select("id")
+      .select("*")
       .eq("document_id", documentId)
       .eq("shared_with_user_id", userId)
       .maybeSingle();
@@ -71,7 +74,7 @@ export class SupabaseDocumentStore implements DocumentStore {
     if (error) {
       throw new AppError(500, `Failed to verify share status: ${error.message}`);
     }
-    return Boolean(data);
+    return (data as DocumentShareRecord | null) ?? null;
   }
 
   async listDocumentsForUser(params: {
@@ -85,19 +88,32 @@ export class SupabaseDocumentStore implements DocumentStore {
   }): Promise<{ documents: DocumentWithAccess[]; total: number }> {
     const { actor, q, scope, mimeType, tag, limit, offset } = params;
 
-    // Fetch live shared document IDs for the actor
+    // Fetch live shared document grants where can_view is explicitly true
     const { data: shareRows, error: shareErr } = await this.admin
       .from("document_shares")
-      .select("document_id")
-      .eq("shared_with_user_id", actor.id);
+      .select("document_id, can_view, can_download")
+      .eq("shared_with_user_id", actor.id)
+      .eq("can_view", true);
 
     if (shareErr) {
       throw new AppError(500, `Failed to list shares: ${shareErr.message}`);
     }
 
-    const sharedIds = ((shareRows ?? []) as { document_id: string }[]).map(
-      (r) => r.document_id
-    );
+    const shareMap = new Map<
+      string,
+      { can_view: boolean; can_download: boolean }
+    >();
+    for (const row of (shareRows ?? []) as {
+      document_id: string;
+      can_view: boolean;
+      can_download: boolean;
+    }[]) {
+      shareMap.set(row.document_id, {
+        can_view: Boolean(row.can_view),
+        can_download: Boolean(row.can_view && row.can_download),
+      });
+    }
+    const sharedIds = Array.from(shareMap.keys());
 
     if (scope === "shared" && sharedIds.length === 0) {
       return { documents: [], total: 0 };
@@ -190,11 +206,23 @@ export class SupabaseDocumentStore implements DocumentStore {
           ? "admin"
           : "viewer";
 
+      const sharePerms = shareMap.get(doc.id);
+      const canView =
+        accessLevel === "owner" || accessLevel === "admin"
+          ? true
+          : Boolean(sharePerms?.can_view);
+      const canDownload =
+        accessLevel === "owner" || accessLevel === "admin"
+          ? true
+          : Boolean(sharePerms?.can_view && sharePerms?.can_download);
+
       return {
         ...doc,
         owner_name: owner?.full_name ?? null,
         owner_email: owner?.email ?? null,
         access_level: accessLevel,
+        can_view: canView,
+        can_download: canDownload,
         share_count:
           accessLevel === "owner" || accessLevel === "admin"
             ? shareCountMap.get(doc.id) ?? 0
@@ -289,6 +317,8 @@ export class SupabaseDocumentStore implements DocumentStore {
     documentId: string;
     recipientUserId: string;
     sharedByUserId: string;
+    canView: boolean;
+    canDownload: boolean;
   }): Promise<DocumentShareRecord> {
     const { data, error } = await this.admin
       .from("document_shares")
@@ -298,6 +328,8 @@ export class SupabaseDocumentStore implements DocumentStore {
           shared_with_user_id: params.recipientUserId,
           shared_by_user_id: params.sharedByUserId,
           permission: "viewer",
+          can_view: params.canView === true,
+          can_download: params.canDownload === true,
         } as never,
         { onConflict: "document_id,shared_with_user_id" }
       )
@@ -310,6 +342,46 @@ export class SupabaseDocumentStore implements DocumentStore {
         `Failed to grant document share: ${error?.message ?? "Unknown error"}`
       );
     }
+
+    const recipient = await this.getProfileById(params.recipientUserId);
+    return {
+      ...(data as DocumentShareRecord),
+      recipient: recipient
+        ? {
+            id: recipient.id,
+            email: recipient.email,
+            full_name: recipient.full_name,
+            role: recipient.role,
+            is_active: recipient.is_active,
+          }
+        : null,
+    };
+  }
+
+  async updateSharePermissions(params: {
+    documentId: string;
+    recipientUserId: string;
+    canView: boolean;
+    canDownload: boolean;
+  }): Promise<DocumentShareRecord | null> {
+    const { data, error } = await this.admin
+      .from("document_shares")
+      .update({
+        can_view: params.canView === true,
+        can_download: params.canDownload === true,
+      } as never)
+      .eq("document_id", params.documentId)
+      .eq("shared_with_user_id", params.recipientUserId)
+      .select("*")
+      .maybeSingle();
+
+    if (error) {
+      throw new AppError(
+        500,
+        `Failed to update share permissions: ${error.message}`
+      );
+    }
+    if (!data) return null;
 
     const recipient = await this.getProfileById(params.recipientUserId);
     return {
@@ -364,11 +436,13 @@ export class SupabaseDocumentStore implements DocumentStore {
   }
 
   async downloadBinary(path: string): Promise<Uint8Array> {
-    const { data, error } = await this.admin.storage
+    // Generate a 15-second short-lived signed URL ONLY after server authorization
+    // and stream bytes through the server so signed URLs are never leaked or reused.
+    const { data: signedData, error: signedError } = await this.admin.storage
       .from(BUCKET_NAME)
-      .download(path);
+      .createSignedUrl(path, 15);
 
-    if (error || !data) {
+    if (signedError || !signedData?.signedUrl) {
       throw new AppError(
         404,
         `Document binary not found in private storage`,
@@ -376,7 +450,16 @@ export class SupabaseDocumentStore implements DocumentStore {
       );
     }
 
-    const arrayBuf = await data.arrayBuffer();
+    const res = await fetch(signedData.signedUrl, { cache: "no-store" });
+    if (!res.ok) {
+      throw new AppError(
+        404,
+        `Document binary not found in private storage`,
+        "STORAGE_OBJECT_MISSING"
+      );
+    }
+
+    const arrayBuf = await res.arrayBuffer();
     return new Uint8Array(arrayBuf);
   }
 

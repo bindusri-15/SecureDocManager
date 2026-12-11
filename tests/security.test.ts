@@ -174,9 +174,11 @@ describe("Mandatory Security Requirements (G1, G2, G4, G5)", () => {
       },
     });
 
-    // Grant viewer access to VIEWER_C
+    // Grant explicit view + download access to VIEWER_C
     await grantDocumentShare(store, OWNER_A, doc.id, {
       recipientUserId: VIEWER_C.id,
+      canView: true,
+      canDownload: true,
     });
 
     // Viewer can immediately list, view metadata, and download content
@@ -245,9 +247,11 @@ describe("Mandatory Security Requirements (G1, G2, G4, G5)", () => {
       },
     });
 
-    // Share with VIEWER_C
+    // Share with VIEWER_C (view only)
     await grantDocumentShare(store, OWNER_A, doc.id, {
       recipientUserId: VIEWER_C.id,
+      canView: true,
+      canDownload: false,
     });
 
     // Shared viewer CANNOT share with OWNER_B, revoke, update metadata, or delete
@@ -311,6 +315,8 @@ describe("Mandatory Security Requirements (G1, G2, G4, G5)", () => {
     });
     await grantDocumentShare(store, OWNER_A, doc.id, {
       recipientUserId: VIEWER_C.id,
+      canView: true,
+      canDownload: false,
     });
     await streamDocumentContent(store, VIEWER_C, doc.id, "inline");
     await revokeDocumentShare(store, OWNER_A, doc.id, VIEWER_C.id);

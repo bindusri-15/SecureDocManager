@@ -133,12 +133,16 @@ describe("API Route Handlers Security & Cache Headers", () => {
     expect(uploadRes.status).toBe(201);
     const { document } = await uploadRes.json();
 
-    // 2. Owner shares with VIEWER
+    // 2. Owner shares with VIEWER (explicit View + Download Allow)
     const shareRes = await sharePost(
       new Request(`http://localhost/api/documents/${document.id}/shares`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recipientUserId: VIEWER.id }),
+        body: JSON.stringify({
+          recipientUserId: VIEWER.id,
+          canView: true,
+          canDownload: true,
+        }),
       }),
       { params: Promise.resolve({ id: document.id }) }
     );

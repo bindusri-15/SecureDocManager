@@ -33,6 +33,8 @@ export interface DocumentWithAccess extends DocumentRecord {
   owner_name: string | null;
   owner_email: string | null;
   access_level: "owner" | "admin" | "viewer";
+  can_view: boolean;
+  can_download: boolean;
   share_count?: number;
 }
 
@@ -42,6 +44,8 @@ export interface DocumentShareRecord {
   shared_with_user_id: string;
   shared_by_user_id: string;
   permission: SharePermission;
+  can_view: boolean;
+  can_download: boolean;
   created_at: string;
   recipient?: {
     id: string;

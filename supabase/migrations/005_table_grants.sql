@@ -21,5 +21,5 @@ GRANT SELECT ON public.audit_logs TO service_role;
 -- Grant authenticated users strictly RLS-governed privileges
 GRANT SELECT, UPDATE ON public.profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.documents TO authenticated;
-GRANT SELECT, INSERT, DELETE ON public.document_shares TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.document_shares TO authenticated;
 GRANT SELECT ON public.audit_logs TO authenticated;

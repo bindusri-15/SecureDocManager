@@ -37,8 +37,11 @@ export class InMemoryDocumentStore implements DocumentStore {
     return null;
   }
 
-  async hasActiveShare(documentId: string, userId: string): Promise<boolean> {
-    return this.shares.has(`${documentId}:${userId}`);
+  async getShare(
+    documentId: string,
+    userId: string
+  ): Promise<DocumentShareRecord | null> {
+    return this.shares.get(`${documentId}:${userId}`) ?? null;
   }
 
   async listDocumentsForUser(params: {
@@ -56,11 +59,12 @@ export class InMemoryDocumentStore implements DocumentStore {
     for (const doc of this.documents.values()) {
       const isOwner = doc.owner_id === actor.id;
       const isAdmin = actor.role === "admin";
-      const hasShare = this.shares.has(`${doc.id}:${actor.id}`);
+      const share = this.shares.get(`${doc.id}:${actor.id}`);
+      const hasViewShare = Boolean(share && share.can_view === true);
 
       if (scope === "owned" && !isOwner) continue;
-      if (scope === "shared" && !hasShare) continue;
-      if (scope === "all" && !isOwner && !isAdmin && !hasShare) continue;
+      if (scope === "shared" && !hasViewShare) continue;
+      if (scope === "all" && !isOwner && !isAdmin && !hasViewShare) continue;
 
       if (q) {
         const needle = q.toLowerCase();
@@ -71,11 +75,17 @@ export class InMemoryDocumentStore implements DocumentStore {
       if (tag && !doc.tags.includes(tag)) continue;
 
       const owner = this.profiles.get(doc.owner_id);
+      const accessLevel = isOwner ? "owner" : isAdmin ? "admin" : "viewer";
       result.push({
         ...doc,
         owner_name: owner?.full_name ?? null,
         owner_email: owner?.email ?? null,
-        access_level: isOwner ? "owner" : isAdmin ? "admin" : "viewer",
+        access_level: accessLevel,
+        can_view: isOwner || isAdmin ? true : Boolean(share?.can_view),
+        can_download:
+          isOwner || isAdmin
+            ? true
+            : Boolean(share?.can_view && share?.can_download),
       });
     }
 
@@ -142,19 +152,41 @@ export class InMemoryDocumentStore implements DocumentStore {
     documentId: string;
     recipientUserId: string;
     sharedByUserId: string;
+    canView: boolean;
+    canDownload: boolean;
   }): Promise<DocumentShareRecord> {
     const key = `${params.documentId}:${params.recipientUserId}`;
     const existing = this.shares.get(key);
-    const share: DocumentShareRecord = existing ?? {
-      id: crypto.randomUUID(),
+    const share: DocumentShareRecord = {
+      id: existing?.id ?? crypto.randomUUID(),
       document_id: params.documentId,
       shared_with_user_id: params.recipientUserId,
       shared_by_user_id: params.sharedByUserId,
       permission: "viewer",
-      created_at: new Date().toISOString(),
+      can_view: params.canView === true,
+      can_download: params.canDownload === true,
+      created_at: existing?.created_at ?? new Date().toISOString(),
     };
     this.shares.set(key, share);
     return share;
+  }
+
+  async updateSharePermissions(params: {
+    documentId: string;
+    recipientUserId: string;
+    canView: boolean;
+    canDownload: boolean;
+  }): Promise<DocumentShareRecord | null> {
+    const key = `${params.documentId}:${params.recipientUserId}`;
+    const existing = this.shares.get(key);
+    if (!existing) return null;
+    const updated: DocumentShareRecord = {
+      ...existing,
+      can_view: params.canView === true,
+      can_download: params.canDownload === true,
+    };
+    this.shares.set(key, updated);
+    return updated;
   }
 
   async deleteShare(documentId: string, recipientUserId: string): Promise<boolean> {

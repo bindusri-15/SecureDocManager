@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import { AppError } from "@/lib/http";
 import {
   assertCanUploadDocument,
+  assertDocumentDownloadAccess,
   assertDocumentManageAccess,
   assertDocumentReadAccess,
+  resolveDocumentCapabilities,
 } from "@/lib/security/authz";
 import type { AuditEventInput, RequestAuditContext } from "@/lib/security/audit";
 import { validateUploadFile } from "@/lib/validation";
@@ -18,7 +20,7 @@ export interface DocumentStore {
   getDocumentById(id: string): Promise<DocumentRecord | null>;
   getProfileById(id: string): Promise<UserProfile | null>;
   getProfileByEmail(email: string): Promise<UserProfile | null>;
-  hasActiveShare(documentId: string, userId: string): Promise<boolean>;
+  getShare(documentId: string, userId: string): Promise<DocumentShareRecord | null>;
   listDocumentsForUser(params: {
     actor: UserProfile;
     q: string;
@@ -39,7 +41,15 @@ export interface DocumentStore {
     documentId: string;
     recipientUserId: string;
     sharedByUserId: string;
+    canView: boolean;
+    canDownload: boolean;
   }): Promise<DocumentShareRecord>;
+  updateSharePermissions(params: {
+    documentId: string;
+    recipientUserId: string;
+    canView: boolean;
+    canDownload: boolean;
+  }): Promise<DocumentShareRecord | null>;
   deleteShare(documentId: string, recipientUserId: string): Promise<boolean>;
   uploadBinary(path: string, data: Uint8Array, mimeType: string): Promise<void>;
   downloadBinary(path: string): Promise<Uint8Array>;
@@ -81,13 +91,14 @@ export async function getDocumentForUser(
     throw new AppError(404, "Document not found", "DOCUMENT_NOT_FOUND");
   }
 
-  const hasShare =
+  const share =
     doc.owner_id === actor.id || actor.role === "admin"
-      ? false
-      : await store.hasActiveShare(doc.id, actor.id);
+      ? null
+      : await store.getShare(doc.id, actor.id);
 
   try {
-    const accessLevel = assertDocumentReadAccess(actor, doc, hasShare);
+    const accessLevel = assertDocumentReadAccess(actor, doc, share);
+    const { canView, canDownload } = resolveDocumentCapabilities(actor, doc, share);
     const owner = await store.getProfileById(doc.owner_id);
     const shares =
       accessLevel === "owner" || accessLevel === "admin"
@@ -99,6 +110,8 @@ export async function getDocumentForUser(
       owner_name: owner?.full_name ?? null,
       owner_email: owner?.email ?? null,
       access_level: accessLevel,
+      can_view: canView,
+      can_download: canDownload,
       share_count: shares.length,
     };
   } catch (err) {
@@ -135,13 +148,17 @@ export async function streamDocumentContent(
     throw new AppError(404, "Document not found", "DOCUMENT_NOT_FOUND");
   }
 
-  const hasShare =
+  const share =
     doc.owner_id === actor.id || actor.role === "admin"
-      ? false
-      : await store.hasActiveShare(doc.id, actor.id);
+      ? null
+      : await store.getShare(doc.id, actor.id);
 
   try {
-    assertDocumentReadAccess(actor, doc, hasShare);
+    if (mode === "attachment") {
+      assertDocumentDownloadAccess(actor, doc, share);
+    } else {
+      assertDocumentReadAccess(actor, doc, share);
+    }
   } catch (err) {
     await store.audit({
       actorId: actor.id,
@@ -152,7 +169,12 @@ export async function streamDocumentContent(
       status: "denied",
       ipAddress: auditCtx?.ipAddress ?? null,
       userAgent: auditCtx?.userAgent ?? null,
-      metadata: { mode, file_name: doc.file_name },
+      metadata: {
+        mode,
+        file_name: doc.file_name,
+        can_view: share?.can_view ?? false,
+        can_download: share?.can_download ?? false,
+      },
     });
     throw err;
   }
@@ -387,7 +409,12 @@ export async function grantDocumentShare(
   store: DocumentStore,
   actor: UserProfile,
   documentId: string,
-  input: { recipientEmail?: string; recipientUserId?: string },
+  input: {
+    recipientEmail?: string;
+    recipientUserId?: string;
+    canView?: boolean;
+    canDownload?: boolean;
+  },
   auditCtx?: RequestAuditContext
 ): Promise<DocumentShareRecord> {
   const doc = await store.getDocumentById(documentId);
@@ -436,10 +463,16 @@ export async function grantDocumentShare(
     );
   }
 
+  // Deny-by-default: never auto-grant View or Download unless explicitly true
+  const canView = input.canView === true;
+  const canDownload = input.canDownload === true;
+
   const share = await store.upsertShare({
     documentId: doc.id,
     recipientUserId: recipient.id,
     sharedByUserId: actor.id,
+    canView,
+    canDownload,
   });
 
   await store.audit({
@@ -455,10 +488,72 @@ export async function grantDocumentShare(
       shared_with_user_id: recipient.id,
       shared_with_email: recipient.email,
       permission: "viewer",
+      can_view: canView,
+      can_download: canDownload,
     },
   });
 
   return share;
+}
+
+export async function updateDocumentSharePermissions(
+  store: DocumentStore,
+  actor: UserProfile,
+  documentId: string,
+  targetUserId: string,
+  permissions: { canView: boolean; canDownload: boolean },
+  auditCtx?: RequestAuditContext
+): Promise<DocumentShareRecord> {
+  const doc = await store.getDocumentById(documentId);
+  if (!doc) {
+    throw new AppError(404, "Document not found", "DOCUMENT_NOT_FOUND");
+  }
+
+  try {
+    assertDocumentManageAccess(actor, doc);
+  } catch (err) {
+    await store.audit({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: "document.share_update_denied",
+      resourceType: "document",
+      resourceId: doc.id,
+      status: "denied",
+      ipAddress: auditCtx?.ipAddress ?? null,
+      userAgent: auditCtx?.userAgent ?? null,
+      metadata: { target_user_id: targetUserId, owner_id: doc.owner_id },
+    });
+    throw err;
+  }
+
+  const updated = await store.updateSharePermissions({
+    documentId: doc.id,
+    recipientUserId: targetUserId,
+    canView: permissions.canView === true,
+    canDownload: permissions.canDownload === true,
+  });
+
+  if (!updated) {
+    throw new AppError(404, "Share grant not found", "SHARE_NOT_FOUND");
+  }
+
+  await store.audit({
+    actorId: actor.id,
+    actorEmail: actor.email,
+    action: "document.share_update",
+    resourceType: "document",
+    resourceId: doc.id,
+    status: "success",
+    ipAddress: auditCtx?.ipAddress ?? null,
+    userAgent: auditCtx?.userAgent ?? null,
+    metadata: {
+      target_user_id: targetUserId,
+      can_view: updated.can_view,
+      can_download: updated.can_download,
+    },
+  });
+
+  return updated;
 }
 
 export async function revokeDocumentShare(

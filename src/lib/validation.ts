@@ -86,10 +86,18 @@ export const shareDocumentSchema = z
     recipientEmail: z.string().trim().email("Valid email is required").toLowerCase().optional(),
     recipientUserId: uuidSchema.optional(),
     permission: z.literal("viewer").default("viewer"),
+    canView: z.boolean().default(false),
+    canDownload: z.boolean().default(false),
   })
   .refine((d) => Boolean(d.recipientEmail || d.recipientUserId), {
     message: "Either recipientEmail or recipientUserId is required",
   });
+
+export const updateSharePermissionsSchema = z.object({
+  userId: uuidSchema,
+  canView: z.boolean(),
+  canDownload: z.boolean(),
+});
 
 export const revokeShareSchema = z.object({
   userId: uuidSchema,

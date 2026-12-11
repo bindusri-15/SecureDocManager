@@ -9,6 +9,7 @@ import {
   FolderLock,
   LayoutGrid,
   List,
+  Lock,
   Pencil,
   Plus,
   Search,
@@ -383,21 +384,33 @@ export function DocumentsWorkspace({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewDoc(doc)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      View
-                    </button>
-                    <a
-                      href={`/api/documents/${doc.id}/content?mode=attachment`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Download
-                    </a>
+                    {doc.can_view && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewDoc(doc)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        View
+                      </button>
+                    )}
+                    {doc.can_download ? (
+                      <a
+                        href={`/api/documents/${doc.id}/download`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download
+                      </a>
+                    ) : (
+                      <span
+                        title="Download permission is denied by the document owner"
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs font-medium text-amber-800"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        View Only
+                      </span>
+                    )}
 
                     {canManage && (
                       <>
@@ -483,21 +496,32 @@ export function DocumentsWorkspace({
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewDoc(doc)}
-                            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
-                            title="Preview"
-                          >
-                            <Eye className="h-4 w-4" />
-                          </button>
-                          <a
-                            href={`/api/documents/${doc.id}/content?mode=attachment`}
-                            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
-                            title="Download"
-                          >
-                            <Download className="h-4 w-4" />
-                          </a>
+                          {doc.can_view && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewDoc(doc)}
+                              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+                              title="Preview"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                          )}
+                          {doc.can_download ? (
+                            <a
+                              href={`/api/documents/${doc.id}/download`}
+                              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+                              title="Download"
+                            >
+                              <Download className="h-4 w-4" />
+                            </a>
+                          ) : (
+                            <span
+                              className="rounded-lg p-1.5 text-amber-600 cursor-not-allowed"
+                              title="Download permission denied"
+                            >
+                              <Lock className="h-4 w-4" />
+                            </span>
+                          )}
                           {canManage && (
                             <>
                               <button

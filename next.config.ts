@@ -1,4 +1,23 @@
+import os from "node:os";
 import type { NextConfig } from "next";
+
+function getLocalLanHostnames(): string[] {
+  const hosts = new Set<string>();
+  const nets = os.networkInterfaces();
+  for (const ifaceList of Object.values(nets)) {
+    for (const iface of ifaceList ?? []) {
+      if (iface.family === "IPv4" && !iface.internal) {
+        hosts.add(iface.address);
+      }
+    }
+  }
+  const extra = (process.env.ALLOWED_DEV_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const h of extra) hosts.add(h);
+  return Array.from(hosts);
+}
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 let supabaseOrigin = "";
@@ -31,10 +50,14 @@ const securityHeaders = [
     key: "Permissions-Policy",
     value: "camera=(), microphone=(), geolocation=(), interest-cohort=()",
   },
-  {
-    key: "Strict-Transport-Security",
-    value: "max-age=63072000; includeSubDomains; preload",
-  },
+  ...(process.env.NODE_ENV === "production"
+    ? [
+        {
+          key: "Strict-Transport-Security",
+          value: "max-age=63072000; includeSubDomains; preload",
+        },
+      ]
+    : []),
   {
     key: "Content-Security-Policy",
     value: [
@@ -57,6 +80,18 @@ const nextConfig: NextConfig = {
   cacheComponents: false,
   partialPrefetching: false,
   poweredByHeader: false,
+  allowedDevOrigins: [
+    "localhost",
+    "127.0.0.1",
+    "192.168.*.*",
+    "10.*.*.*",
+    "172.16.*.*",
+    "*.trycloudflare.com",
+    "*.ngrok-free.app",
+    "*.ngrok.io",
+    "*.loca.lt",
+    ...getLocalLanHostnames(),
+  ],
   turbopack: {
     rules: {
       "*.css": {

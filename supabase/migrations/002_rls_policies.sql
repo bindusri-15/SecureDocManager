@@ -121,7 +121,7 @@ CREATE POLICY "document_shares_select_authorized"
   USING (
     public.is_active_user(auth.uid())
     AND (
-      shared_with_user_id = auth.uid()
+      (shared_with_user_id = auth.uid() AND can_view = true)
       OR public.is_document_owner(document_id, auth.uid())
       OR public.is_active_admin(auth.uid())
     )

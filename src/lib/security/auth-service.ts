@@ -51,7 +51,7 @@ function mapSignUpError(err: { message: string; status?: number; code?: string }
   if (err.status === 429 || msg.includes("rate limit")) {
     return new AppError(
       429,
-      "Too many signup attempts or email rate limit reached. Please try again shortly.",
+      "Supabase signup email rate limit reached (2 emails/hour on default SMTP). Disable 'Confirm email' in Supabase Dashboard → Authentication → Providers → Email, or wait and retry.",
       "RATE_LIMITED"
     );
   }

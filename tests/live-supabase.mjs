@@ -143,14 +143,36 @@ try {
   assert.equal(deniedRead?.length ?? 0, 0);
   console.log("[PASS] G1: Unshared user blocked from reading document via RLS");
 
-  // Owner grants share
-  const { error: shareErr } = await ownerClient.from("document_shares").insert({
-    document_id: docId,
-    shared_with_user_id: viewerId,
-    shared_by_user_id: ownerId,
-    permission: "viewer",
-  });
-  assert.ifError(shareErr);
+  // Owner grants share with View=false, Download=true -> viewer STILL blocked by RLS (Scenario 4)
+  const { error: denyViewShareErr } = await ownerClient
+    .from("document_shares")
+    .insert({
+      document_id: docId,
+      shared_with_user_id: viewerId,
+      shared_by_user_id: ownerId,
+      permission: "viewer",
+      can_view: false,
+      can_download: true,
+    });
+  assert.ifError(denyViewShareErr);
+
+  const { data: viewDeniedRead } = await viewerClient
+    .from("documents")
+    .select("*")
+    .eq("id", docId);
+  assert.equal(
+    viewDeniedRead?.length ?? 0,
+    0,
+    "Scenario 4: View denied must block document access even if can_download is true"
+  );
+
+  // Owner updates share to View=true, Download=false -> viewer can read, download helper stays false
+  const { error: shareUpdateErr } = await ownerClient
+    .from("document_shares")
+    .update({ can_view: true, can_download: false })
+    .eq("document_id", docId)
+    .eq("shared_with_user_id", viewerId);
+  assert.ifError(shareUpdateErr);
 
   const { data: sharedRead } = await viewerClient
     .from("documents")

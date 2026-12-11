@@ -20,9 +20,18 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next({ request });
   }
 
+  const isHttps =
+    request.nextUrl.protocol === "https:" ||
+    request.headers.get("x-forwarded-proto") === "https";
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookieOptions: {
+      path: "/",
+      sameSite: "lax",
+      secure: isHttps,
+    },
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -33,7 +42,10 @@ export async function proxy(request: NextRequest) {
         );
         response = NextResponse.next({ request });
         cookiesToSet.forEach(({ name, value, options }) =>
-          response.cookies.set(name, value, options)
+          response.cookies.set(name, value, {
+            ...options,
+            secure: isHttps,
+          })
         );
         Object.entries(headers).forEach(([key, value]) =>
           response.headers.set(key, value)

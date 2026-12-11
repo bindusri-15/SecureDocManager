@@ -26,7 +26,7 @@ export function getPublicEnv() {
   if (!parsed.success) {
     throw new AppError(
       500,
-      "Supabase public environment variables are not configured. Create .env.local with NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.",
+      "Supabase public environment variables are not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local or your hosting environment variables.",
       "CONFIG_ERROR"
     );
   }

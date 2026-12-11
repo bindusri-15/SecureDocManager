@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS public.document_shares (
   shared_with_user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   shared_by_user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   permission text NOT NULL DEFAULT 'viewer' CHECK (permission IN ('viewer')),
+  can_view boolean NOT NULL DEFAULT false,
+  can_download boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT uq_document_share_recipient UNIQUE (document_id, shared_with_user_id)
 );
@@ -166,6 +168,7 @@ AS $$
     JOIN public.profiles p ON p.id = s.shared_with_user_id
     WHERE s.document_id = doc_id
       AND s.shared_with_user_id = uid
+      AND s.can_view = true
       AND p.is_active = true
   );
 $$;
